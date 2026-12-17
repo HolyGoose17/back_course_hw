@@ -1,10 +1,28 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { DataSource } from 'typeorm';
-import { addTransactionalDataSource, deleteDataSourceByName } from 'typeorm-transactional';
+import { AdvancedConsoleLogger, DataSource } from 'typeorm';
+import {
+  addTransactionalDataSource,
+  deleteDataSourceByName,
+} from 'typeorm-transactional';
 
 import { ConfigModule } from '@/core/config/config.module';
 import { ConfigService } from '@/core/config/config.service';
+
+// SQL parameters and PostgreSQL error details can contain password hashes.
+class DatabaseLogger extends AdvancedConsoleLogger {
+  logQuery(query: string) {
+    super.logQuery(query);
+  }
+
+  logQueryError(_error: string, query: string) {
+    super.logQueryError('Database query failed', query);
+  }
+
+  logQuerySlow(time: number, query: string) {
+    super.logQuerySlow(time, query);
+  }
+}
 
 @Module({
   imports: [
@@ -13,6 +31,8 @@ import { ConfigService } from '@/core/config/config.service';
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
         type: 'postgres',
+        uuidExtension: 'pgcrypto',
+        installExtensions: false,
 
         host: config.get('POSTGRES_HOST'),
         port: Number(config.get('POSTGRES_PORT')),
@@ -24,20 +44,24 @@ import { ConfigService } from '@/core/config/config.service';
         autoLoadEntities: true,
 
         migrationsTableName: 'migrations',
-        migrations: [__dirname + '/../../database/migrations/*.migration{.ts,.js}'],
+        migrations: [
+          __dirname + '/../../database/migrations/*.migration{.ts,.js}',
+        ],
         migrationsRun: String(config.get('POSTGRES_MIGRATIONS_RUN')) === 'true',
 
         synchronize: String(config.get('POSTGRES_SYNCHRONIZE')) === 'true',
-        logging: String(config.get('POSTGRES_LOGGING')) === 'true',
+        logger: new DatabaseLogger(config.get('POSTGRES_LOGGING')),
       }),
-      async dataSourceFactory(options) {
+      dataSourceFactory(options) {
         if (!options) {
           throw new Error('Invalid options passed');
         }
 
         deleteDataSourceByName('default');
 
-        return addTransactionalDataSource(new DataSource(options));
+        return Promise.resolve(
+          addTransactionalDataSource(new DataSource(options)),
+        );
       },
     }),
   ],
